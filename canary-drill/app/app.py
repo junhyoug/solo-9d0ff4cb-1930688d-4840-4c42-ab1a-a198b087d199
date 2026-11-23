@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -124,6 +125,20 @@ def round_progress(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) ->
         stats["new"]["received"] == stats["new"]["total"]
         and stats["old"]["received"] == stats["old"]["total"]
     )
+    record_rows = conn.execute(
+        "SELECT client_record_id, action_time, note, created_at "
+        "FROM action_records WHERE round_id = ? ORDER BY id",
+        (row["id"],),
+    ).fetchall()
+    records_out = [
+        {
+            "client_record_id": r["client_record_id"],
+            "action_time": r["action_time"],
+            "note": r["note"],
+            "created_at": r["created_at"],
+        }
+        for r in record_rows
+    ]
     return {
         "id": row["id"],
         "seq": row["seq"],
@@ -139,6 +154,7 @@ def round_progress(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) ->
         "all_received": all_received,
         "progress": stats,
         "requests": requests_out,
+        "records": records_out,
     }
 
 
@@ -364,6 +380,113 @@ def api_expire(round_id: int):
             ),
         )
     return jsonify({"ok": True, "state": build_state()})
+
+
+# ---------------------------------------------------------------------------
+# 处置记录：离线补传的幂等入账
+#
+# - client_record_id 由浏览器生成并在 localStorage 长期保存，UNIQUE 约束兜底：
+#   服务端已写库但回包丢失时，浏览器重传同稿只会命中同一行，不会产生第二条。
+# - 同 id 同稿重传返回 200（幂等重试）；同 id 异稿（迟到的旧稿）返回 409，
+#   已入账内容原样保留，旧稿不能覆盖新稿。
+# - 不校验轮次状态：轮次 confirmed/rejected/expired 后记录照常入账。
+# ---------------------------------------------------------------------------
+
+RECORD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+ACTION_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$")
+
+
+@app.post("/api/rounds/<int:round_id>/records")
+def api_create_record(round_id: int):
+    payload = request.get_json(silent=True) or {}
+
+    record_id = (payload.get("client_record_id") or "").strip()
+    if not RECORD_ID_RE.match(record_id):
+        return jsonify({"ok": False, "error": "client_record_id 非法（8-64 位字母数字/_-）"}), 400
+
+    action_time = (payload.get("action_time") or "").strip()
+    if not ACTION_TIME_RE.match(action_time):
+        return jsonify({"ok": False, "error": "操作时间格式应为 YYYY-MM-DDTHH:MM(:SS)"}), 400
+
+    note = (payload.get("note") or "").strip()
+    if not note:
+        return jsonify({"ok": False, "error": "处置说明不能为空"}), 400
+    if len(note) > 2000:
+        return jsonify({"ok": False, "error": "处置说明最长 2000 字"}), 400
+
+    try:
+        client_version = int(payload.get("client_version", 1))
+    except (TypeError, ValueError):
+        client_version = 0
+    if client_version < 1:
+        return jsonify({"ok": False, "error": "client_version 应为正整数"}), 400
+
+    now = now_dt()
+    # IMMEDIATE：多 worker 并发同 id 提交时先排队拿写锁，避免延迟事务升级锁时 SQLITE_BUSY。
+    # 注意：事务内不能调用 build_state()（它会另开连接，写锁未释放时自己等自己），
+    # 因此事务内只产出结果对象，提交并关闭连接后再组装 state。
+    result: dict | None = None
+    error_out: tuple[dict, int] | None = None
+    with db_cursor(immediate=True) as conn:
+        round_row = conn.execute(
+            "SELECT id, status FROM rounds WHERE id = ?", (round_id,)
+        ).fetchone()
+        if round_row is None:
+            return jsonify({"ok": False, "error": "轮次不存在"}), 404
+
+        existed = conn.execute(
+            "SELECT action_time, note FROM action_records WHERE client_record_id = ?",
+            (record_id,),
+        ).fetchone()
+        if existed is not None:
+            if existed["action_time"] == action_time and existed["note"] == note:
+                # 同稿重传（含丢回包场景）：幂等成功，不新增行
+                result = {"inserted": False}
+            else:
+                # 异稿：先到的一稿已入账，迟到的旧稿一律拒绝、不得覆盖
+                error_out = (
+                    {
+                        "ok": False,
+                        "error": "该记录已有不同内容入账，迟到的旧稿不能覆盖已入账的新稿",
+                        "conflict": {
+                            "action_time": existed["action_time"],
+                            "note": existed["note"],
+                        },
+                    },
+                    409,
+                )
+        else:
+            try:
+                conn.execute(
+                    "INSERT INTO action_records(client_record_id, round_id, action_time, note, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (record_id, round_id, action_time, note, iso(now)),
+                )
+                result = {"inserted": True}
+            except sqlite3.IntegrityError:
+                # 并发同 id 提交：UNIQUE 约束兜底，退化为重传判定
+                existed = conn.execute(
+                    "SELECT action_time, note FROM action_records WHERE client_record_id = ?",
+                    (record_id,),
+                ).fetchone()
+                if existed and existed["action_time"] == action_time and existed["note"] == note:
+                    result = {"inserted": False}
+                else:
+                    error_out = (
+                        {"ok": False, "error": "该记录已有不同内容入账，迟到的旧稿不能覆盖"},
+                        409,
+                    )
+
+    if error_out is not None:
+        return jsonify(error_out[0]), error_out[1]
+
+    return jsonify({
+        "ok": True,
+        "inserted": result["inserted"],
+        "client_record_id": record_id,
+        "client_version": client_version,
+        "state": build_state(),
+    })
 
 
 init_db()

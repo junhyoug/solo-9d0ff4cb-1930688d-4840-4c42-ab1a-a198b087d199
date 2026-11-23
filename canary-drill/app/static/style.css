@@ -41,3 +41,22 @@ th { color: #6b7280; font-weight: 600; }
 .fail { color: #b91c1c; font-weight: 600; }
 .muted { color: #9ca3af; font-size: 12px; }
 ul#basis { font-size: 13px; line-height: 1.9; margin: 0; padding-left: 20px; }
+
+/* 处置记录 */
+.record-form { display: grid; grid-template-columns: 220px 240px 1fr; gap: 12px; align-items: start; margin-bottom: 10px; }
+.record-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #374151; }
+.record-form .rec-note-label { grid-column: auto; }
+.record-form select, .record-form input, .record-form textarea {
+  padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; font-family: inherit;
+}
+.rec-actions { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; margin: 2px 4px 2px 0; background: #e5e7eb; }
+.badge.pending { background: #fef3c7; color: #b45309; }
+.badge.syncing { background: #dbeafe; color: #1d4ed8; }
+.badge.acked { background: #dcfce7; color: #15803d; }
+.badge.conflict { background: #fee2e2; color: #b91c1c; }
+.note-cell { max-width: 360px; white-space: pre-wrap; word-break: break-all; }
+.round-records { margin-top: 14px; border-top: 1px dashed #e5e7eb; padding-top: 6px; }
+button.rec-clear { background: #6b7280; padding: 4px 10px; font-size: 12px; }
+button.rec-edit { padding: 4px 10px; font-size: 12px; }
+button.rec-clone { padding: 4px 10px; font-size: 12px; }

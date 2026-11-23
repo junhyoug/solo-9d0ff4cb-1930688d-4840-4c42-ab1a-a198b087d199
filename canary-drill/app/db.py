@@ -51,6 +51,20 @@ CREATE TABLE IF NOT EXISTS receipts (
     received_at TEXT NOT NULL
 );
 
+-- 处置记录（支持离线补传）：
+-- client_record_id 由浏览器生成并长期保存，UNIQUE 约束保证丢回包重传只入账同一条；
+-- 轮次不校验 open：轮次已结束（confirmed/rejected/expired）的记录照常入账。
+CREATE TABLE IF NOT EXISTS action_records (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_record_id  TEXT NOT NULL UNIQUE,
+    round_id          INTEGER NOT NULL REFERENCES rounds(id),
+    action_time       TEXT NOT NULL,
+    note              TEXT NOT NULL,
+    created_at        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_action_round ON action_records(round_id);
+
 CREATE INDEX IF NOT EXISTS idx_requests_round ON requests(round_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_round ON receipts(round_id);
 """

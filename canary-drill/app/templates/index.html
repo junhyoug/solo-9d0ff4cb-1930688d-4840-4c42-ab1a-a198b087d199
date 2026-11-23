@@ -46,15 +46,45 @@
 </section>
 
 <section class="panel">
-  <h2>历史轮次</h2>
+  <h2>处置记录 <small>选定轮次后填写操作时间与说明；断网先存浏览器，联网自动补传</small></h2>
+  <div class="record-form">
+    <label>归入轮次
+      <select id="rec-round"></select>
+    </label>
+    <label>操作时间
+      <input id="rec-time" type="datetime-local" step="1">
+    </label>
+    <label class="rec-note-label">处置说明
+      <textarea id="rec-note" rows="3" maxlength="2000" placeholder="例如：发现新版 5xx 升高，已切回旧版并通知负责人"></textarea>
+    </label>
+    <div class="rec-actions">
+      <button id="rec-submit" class="ok">保存处置记录（断网也可存）</button>
+      <button id="rec-cancel-edit" class="warn hidden">取消改稿</button>
+      <button id="rec-sync-now" class="warn">立即补传</button>
+      <span id="rec-msg" class="msg"></span>
+    </div>
+  </div>
+  <h3>本地草稿与同步状态 <small>存于本浏览器 localStorage，重开浏览器自动续传</small></h3>
   <table>
     <thead>
-      <tr><th>轮次</th><th>发出档位</th><th>新/旧笔数</th><th>状态</th><th>判定依据</th></tr>
+      <tr><th>轮次</th><th>操作时间</th><th>说明</th><th>版本/状态</th><th>操作</th></tr>
     </thead>
-    <tbody id="history-tbody"></tbody>
+    <tbody id="outbox-tbody"></tbody>
   </table>
 </section>
 
+<section class="panel">
+  <h2>历史轮次 <small>接班人可在对应轮次查看已入账的处置记录</small></h2>
+  <table>
+    <thead>
+      <tr><th>轮次</th><th>发出档位</th><th>新/旧笔数</th><th>状态</th><th>判定依据</th><th>处置记录</th></tr>
+    </thead>
+    <tbody id="history-tbody"></tbody>
+  </table>
+  <div id="records-by-round"></div>
+</section>
+
+<script src="{{ url_for('static', filename='sync.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
